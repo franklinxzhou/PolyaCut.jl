@@ -9,7 +9,7 @@ cd "$repo"
 julia=("$julia_bin" --project="$repo/benchmarks" --startup-file=no --threads=1)
 case "$mode" in
     setup)
-        "${julia[@]}" -e 'using Pkg; Pkg.instantiate()'
+        "${julia[@]}" benchmarks/setup_grid.jl
         rows=$("${julia[@]}" benchmarks/ohio_house.jl --matrix-size)
         [[ $rows == "$5" ]] || { echo "Unexpected matrix size: $rows" >&2; exit 2; }
         touch "$out/setup.ok"

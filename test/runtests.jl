@@ -294,3 +294,22 @@ end
     @test limited.diagnostics.attempt_backtrack_limit_hits == 1
     @test limited.status === :balanced
 end
+
+@testset "Expanded randomized attempt budget" begin
+    p = PartitionProblem(path_graph(2), [1, 1], 2; min_pop=1, max_pop=1,
+        region_ids=[:a, :b], region_constraints=Dict(:a => RegionConstraint(max_touching=0)))
+    # Each tree yields exactly one balanced cut with H = 1. Allow enough trees
+    # per attempt to exercise the backtrack cap, including on the last attempt.
+    config = PolyaCutConfig(tree_strategy=:hierarchical, trees_per_block=401, max_seconds=Inf,
+        max_backtracks_per_attempt=400, max_restarts=59, max_backtracks=24_000,
+        max_tree_draws=210_000)
+    result = polyacut(Xoshiro(21), p, config)
+    @test result.status === :balanced
+    @test result.termination === :max_backtracks
+    @test result.diagnostics.attempts == 60
+    @test result.diagnostics.backtracks == 24_000
+    @test result.diagnostics.attempt_backtrack_limit_hits == 59
+    @test result.diagnostics.tree_draws == 60 * 401
+    @test result.diagnostics.cut_evaluations == result.diagnostics.tree_draws
+    @test result.validation.balanced
+end

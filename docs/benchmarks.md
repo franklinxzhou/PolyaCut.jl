@@ -87,4 +87,8 @@ POLYACUT_TASK_RANGE=22-22 bash benchmarks/submit_sge.sh \
 
 The result fields `attempts` and `attempt_backtrack_limit_hits` show how often search restarted and how often it hit the per-attempt limit.
 
+For up to 60 randomized attempts, set `POLYACUT_MAX_SECONDS=240` and use
+`--max-backtracks-per-attempt 400 --max-restarts 59 --max-backtracks 24000 --max-tree-draws 210000`.
+All global work limits apply across attempts. The last attempt can end at the global backtrack limit, which takes precedence when both backtrack limits are reached together.
+
 Summarize the completed `result.json` files from the run directory. Compare the number of reports with the array size because scheduler failures have no search report. First verify graph loading and assignment interoperability with a single task. Then compare the four methods under common budgets and paired seeds. Use the BUD handoff to measure total time to a certified seed alongside MFR plus annealing.
