@@ -49,8 +49,10 @@ end
 
 function config_options(options)
     attempt_limit = get(options, "--max-backtracks-per-attempt", nothing)
+    target = get(options, "--target-regional-violation", nothing)
     return (;
         region_mode=Symbol(get(options, "--mode", "soft")),
+        target_regional_violation=isnothing(target) ? nothing : parse(Int128, target),
         temperature=parse(Float64, get(options, "--temperature", "1")),
         trees_per_block=parse(Int, get(options, "--trees-per-block", "8")),
         cuts_per_tree=parse(Int, get(options, "--cuts-per-tree", "8")),
@@ -94,6 +96,13 @@ function run_metrics(result)
         "time_to_first_balanced" => d.time_to_first_balanced,
         "time_to_first_feasible" => d.time_to_first_feasible,
         "first_balanced" => first_balanced,
+        "first_balanced_regional_violation" => d.first_balanced_regional_violation,
+        "first_balanced_attempt" => d.first_balanced_attempt,
+        "target_regional_violation" => result.config.target_regional_violation,
+        "target_regional_violation_attained" => !isnothing(d.target_attempt),
+        "time_to_target_regional_violation" => d.time_to_target_regional_violation,
+        "target_attempt" => d.target_attempt,
+        "balanced_candidates" => length(d.completed_candidates),
         "best_regional_violation" => isnothing(report) ? nothing : sum(
             Int128(v.packing) + v.crossing + v.touching for v in values(report.region_violations); init=Int128(0)),
         "attempts" => d.attempts,

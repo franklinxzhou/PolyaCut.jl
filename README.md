@@ -52,6 +52,8 @@ For each region, the frontier bounds the number of future wholly contained distr
 | `:balanced` | The independent audit passed population and contiguity. The regional violations in `result.validation` remain. |
 | `:exhausted` | The search returned no assignment. Inspect `result.termination` and `result.diagnostics`. |
 
+For a workflow that repairs regional violations downstream, set `target_regional_violation=20` in `PolyaCutConfig`. The search can then hand off the first independently validated complete partition whose total regional violation is at most 20. A positive-score handoff has status `:balanced` and termination `:target_regional_violation`. A zero-score partition has status and termination `:feasible`. Omit the keyword or pass `nothing` for the default search behavior.
+
 - `:uniform` draws Wilson uniform spanning trees.
 - `:weighted` draws Wilson trees with mass proportional to the product of edge conductances. Supply a positive `conductance=(u,v) -> weight` callback to `PartitionProblem`.
 - `:hierarchical` draws uniform trees within each connected regional component, then a uniform tree of the simple component quotient, then a uniform original edge for each selected quotient edge. It uses the minimum number of edges between regional components.

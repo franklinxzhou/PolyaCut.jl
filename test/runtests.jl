@@ -313,3 +313,107 @@ end
     @test result.diagnostics.cut_evaluations == result.diagnostics.tree_draws
     @test result.validation.balanced
 end
+
+@testset "Regional target requires a validated complete partition" begin
+    p = PartitionProblem(path_graph(2), [1, 1], 2; min_pop=1, max_pop=1,
+        region_ids=[:a, :b], region_constraints=Dict(:a => RegionConstraint(max_touching=0)))
+    for target in (1, 2)
+        result = polyacut(Xoshiro(1), p, PolyaCutConfig(target_regional_violation=target,
+            max_seconds=Inf, max_backtracks=0))
+        d = result.diagnostics
+        @test result.termination === :target_regional_violation
+        @test result.status === :balanced
+        @test result.validation.balanced && !result.validation.region_feasible
+        @test d.first_balanced_regional_violation == 1
+        @test d.first_balanced_attempt == d.target_attempt == d.attempts == 1
+        @test d.time_to_first_balanced == d.time_to_target_regional_violation
+        @test isnothing(d.time_to_first_feasible)
+        @test length(d.completed_candidates) == 1
+        @test d.backtracks == 0
+    end
+
+    feasible = PartitionProblem(path_graph(2), [1, 1], 2; min_pop=1, max_pop=1)
+    for target in (nothing, 0, 20)
+        result = polyacut(Xoshiro(1), feasible, PolyaCutConfig(target_regional_violation=target,
+            max_seconds=Inf))
+        d = result.diagnostics
+        @test result.status === result.termination === :feasible
+        @test d.first_balanced_regional_violation == 0
+        @test d.target_attempt === (isnothing(target) ? nothing : 1)
+        @test d.time_to_target_regional_violation === (isnothing(target) ? nothing : d.time_to_first_feasible)
+    end
+
+    for invalid in (-1, true, 1.0, 1.5, NaN, Inf, "20", missing, big(typemax(Int128)) + 1)
+        @test_throws ArgumentError PolyaCutConfig(target_regional_violation=invalid)
+    end
+
+    incomplete = PartitionProblem(path_graph(4), ones(Int, 4), 4; min_pop=1, max_pop=1)
+    disconnected = PartitionProblem(star_graph(4), ones(Int, 4), 2; min_pop=2, max_pop=2)
+    imbalanced = PartitionProblem(path_graph(3), [2, 2, 2], 2; min_pop=3, max_pop=3)
+    for (problem, draws, reason) in ((incomplete, 1, :max_tree_draws),
+            (disconnected, 2, :exhausted_restarts), (imbalanced, 2, :exhausted_restarts))
+        result = polyacut(Xoshiro(1), problem, PolyaCutConfig(target_regional_violation=20,
+            max_seconds=Inf, max_tree_draws=draws, trees_per_block=1, max_restarts=0))
+        @test result.termination === reason
+        @test result.status === :exhausted
+        @test isnothing(result.assignment)
+        @test isnothing(result.diagnostics.target_attempt)
+        @test isempty(result.diagnostics.completed_candidates)
+    end
+    expired = polyacut(Xoshiro(1), p, PolyaCutConfig(target_regional_violation=20, max_seconds=0))
+    @test expired.termination === :max_seconds
+    @test expired.diagnostics.attempts == 0
+    @test isnothing(expired.diagnostics.target_attempt)
+end
+
+struct FixedPathTree <: TreeStrategy end
+PC.spanning_tree(::AbstractRNG, ::FixedPathTree, block::InducedBlock, check) = collect(0:(length(block.vertices) - 1))
+
+struct CutDraws <: AbstractRNG
+    values::Vector{Float64}
+end
+Random.rand(rng::CutDraws) = popfirst!(rng.values)
+
+@testset "Regional target and incumbent across attempts" begin
+    p = PartitionProblem(path_graph(4), ones(Int, 4), 2; min_pop=1, max_pop=3,
+        region_ids=[:a, :a, :b, :b], region_constraints=Dict(:a => RegionConstraint(max_touching=0)))
+    # Draw cut 1|234 first (H=2), then 12|34 (H=1), then repeat 1|234.
+    search(; options...) = polyacut(CutDraws([0.0, 0.0, 0.0, 0.5, 0.0, 0.0]), p,
+        PolyaCutConfig(; tree_strategy=FixedPathTree(), regional_lookahead=false, max_seconds=Inf,
+            trees_per_block=1, cuts_per_tree=1, max_backtracks_per_attempt=0, max_restarts=2, options...))
+    reached = search(target_regional_violation=1)
+    @test reached.termination === :target_regional_violation
+    @test reached.diagnostics.first_balanced_regional_violation == 2
+    @test reached.diagnostics.first_balanced_attempt == 1
+    @test reached.diagnostics.target_attempt == reached.diagnostics.attempts == 2
+    @test reached.diagnostics.time_to_target_regional_violation >= reached.diagnostics.time_to_first_balanced
+    @test reached.diagnostics.attempt_backtrack_limit_hits == 1
+
+    unattained = search(target_regional_violation=0)
+    @test unattained.termination === :exhausted_restarts
+    @test unattained.assignment == reached.assignment
+    @test unattained.diagnostics.attempts == unattained.diagnostics.attempt_backtrack_limit_hits == 3
+    @test unattained.diagnostics.backtracks == 0
+    @test unattained.diagnostics.tree_draws == 3
+    @test [c.touching for c in unattained.diagnostics.completed_candidates] == [2, 1, 2]
+    @test isnothing(unattained.diagnostics.target_attempt)
+    @test isnothing(unattained.diagnostics.time_to_target_regional_violation)
+
+    for (options, reason) in (((; max_backtracks=0), :max_backtracks),
+                              ((; max_tree_draws=1), :max_tree_draws))
+        limited = search(; target_regional_violation=1, options...)
+        @test limited.termination === reason
+        @test limited.status === :balanced
+        @test limited.diagnostics.first_balanced_regional_violation == 2
+        @test limited.diagnostics.tree_draws == 1
+        @test isnothing(limited.diagnostics.target_attempt)
+    end
+
+    default = search()
+    disabled = search(target_regional_violation=nothing)
+    @test default.assignment == disabled.assignment == unattained.assignment
+    @test default.termination === disabled.termination === unattained.termination
+    @test default.diagnostics.attempts == disabled.diagnostics.attempts == 3
+    @test isnothing(default.config.target_regional_violation)
+    @test isnothing(disabled.diagnostics.target_attempt)
+end
