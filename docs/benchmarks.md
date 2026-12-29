@@ -3,8 +3,7 @@
 Instantiate the benchmark environment before running local fixtures. It uses the package in the parent directory and adds JSON support to the benchmark scripts.
 
 ```sh
-julia --project=benchmarks -e 'using Pkg; Pkg.instantiate()'
-julia --project=benchmarks benchmarks/test_adapter.jl
+julia --project=benchmarks benchmarks/setup_grid.jl --test
 julia --project=benchmarks benchmarks/synthetic.jl \
     --fixture grid --seeds 3 --out /tmp/polyacut-grid.json
 julia --project=benchmarks benchmarks/summarize.jl /tmp/polyacut-grid.json
@@ -38,6 +37,8 @@ julia --project=benchmarks benchmarks/ohio_house.jl \
 ```
 
 The output directory includes `result.json` for every completed search. A complete candidate adds a two-column `assignment.tsv` and an `assignment.json` keyed by stringified quotient IDs. Metadata includes the SHA-256 of the exact input bytes, seed, RNG, configuration, validation results, regional violations, runtime, and PolyaCut provenance. Search time starts inside the solver. The construction timer includes graph loading and search, with any compilation incurred there. The process startup and the result write are outside that timer.
+
+Pass `--target-regional-violation 20` to stop at the first audited complete candidate with `H ≤ 20`. `time_to_export_balanced` measures from the start of graph loading through writing both assignment files in the staging directory. The result JSON write and atomic publication follow. This field is null when the run produces no assignment. The first-balanced and target times use the solver clock.
 
 | Metadata status | Use in the BUD workflow |
 | --- | --- |
@@ -92,3 +93,23 @@ For up to 60 randomized attempts, set `POLYACUT_MAX_SECONDS=240` and use
 All global work limits apply across attempts. The last attempt can end at the global backtrack limit, which takes precedence when both backtrack limits are reached together.
 
 Summarize the completed `result.json` files from the run directory. Compare the number of reports with the array size because scheduler failures have no search report. First verify graph loading and assignment interoperability with a single task. Then compare the four methods under common budgets and paired seeds. Use the BUD handoff to measure total time to a certified seed alongside MFR plus annealing.
+
+## Paired Ohio House factorial
+
+| Cell | Attempts | Total backtracks | Tree draws | Search seconds | Early handoff |
+| --- | ---: | ---: | ---: | ---: | --- |
+| A | 20 | 8,000 | 70,000 | 120 | Disabled |
+| B | 20 | 8,000 | 70,000 | 120 | H ≤ 20 |
+| C | 60 | 24,000 | 210,000 | 240 | Disabled |
+| D | 60 | 24,000 | 210,000 | 240 | H ≤ 20 |
+
+All cells use hierarchical trees in soft mode with `alpha=1`, `temperature=1`, `omega=1`, and 400 backtracks per attempt. The other work limits are held fixed. Tasks 1–4 are cells A–D at seed 21, then the pattern repeats through seed 28. Seed 1 and seeds 11–18 are outside this evaluation.
+
+After the Grid regression job has produced `setup.ok`, submit using the variables in the [BUD handoff note](ohio-bud-handoff.md). The script defaults to a dry run. Adding `--submit` queues an SGE setup and test job, a dependent array with at most four concurrent tasks by default, and a dependent summary job. Use a new directory for every submission. Set `POLYACUT_TASK_RANGE=2-2` for a single cell B smoke test.
+
+```bash
+run="$HOME/polyacut-runs/factorial-21-28-$(date -u +%Y%m%dT%H%M%SZ)"
+POLYACUT_JULIA="$JULIA" bash "$POLYA/benchmarks/submit_factorial_sge.sh" "$GRAPH" "$run" --submit
+```
+
+`summary/cells.tsv` reports balanced success, mean export time and exported `H` among balanced runs, work counters, termination counts, and assignment diversity. Diversity is the number of distinct label-invariant partitions and the mean fraction of vertex pairs whose co-districting differs between two assignments in the same cell. `summary/runs.tsv` contains every planned task, including missing reports, and the candidate paths needed for paired BUD repair. The cell success rate uses reported searches as its denominator. Check `missing_reports` before making the primary comparison. For the 1,500-second outcome, count all planned runs in each cell and use BUD's independently audited certification and end-to-end time.

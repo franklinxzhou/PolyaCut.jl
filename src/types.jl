@@ -79,17 +79,21 @@ struct PolyaCutConfig{T,S}
     max_backtracks_per_attempt::Union{Nothing,Int}
     max_seconds::Float64
     max_restarts::Int
+    target_regional_violation::Union{Nothing,Int128}
 end
 
 function PolyaCutConfig(; alpha=1.0, temperature=1.0, tree_strategy=:uniform,
                        region_mode=:soft, regional_lookahead=true, scoring=ScoreWeights(),
                        trees_per_block=8, cuts_per_tree=8, max_tree_draws=10_000, max_tree_steps=5_000_000,
                        max_cut_evaluations=2_000_000, max_backtracks=1000, max_backtracks_per_attempt=nothing,
-                       max_seconds=60.0, max_restarts=2)
+                       max_seconds=60.0, max_restarts=2, target_regional_violation=nothing)
+    target = target_regional_violation
+    isnothing(target) || (target isa Integer && !(target isa Bool) && 0 <= target <= typemax(Int128)) ||
+        throw(ArgumentError("target_regional_violation must be a nonnegative integer fitting in Int128"))
     return PolyaCutConfig{typeof(tree_strategy),typeof(scoring)}(
         alpha, temperature, tree_strategy, region_mode, regional_lookahead, scoring,
         trees_per_block, cuts_per_tree, max_tree_draws, max_tree_steps, max_cut_evaluations, max_backtracks,
-        max_backtracks_per_attempt, max_seconds, max_restarts,
+        max_backtracks_per_attempt, max_seconds, max_restarts, target,
     )
 end
 
@@ -133,7 +137,11 @@ Base.@kwdef mutable struct SearchDiagnostics{R}
     difficult_blocks::Vector{DifficultBlock{R}} = DifficultBlock{R}[]
     completed_candidates::Vector{CompletedCandidate} = CompletedCandidate[]
     time_to_first_balanced::Union{Nothing,Float64} = nothing
+    first_balanced_regional_violation::Union{Nothing,Int128} = nothing
+    first_balanced_attempt::Union{Nothing,Int} = nothing
     time_to_first_feasible::Union{Nothing,Float64} = nothing
+    time_to_target_regional_violation::Union{Nothing,Float64} = nothing
+    target_attempt::Union{Nothing,Int} = nothing
 end
 
 """Result with status `:feasible`, `:balanced`, or `:exhausted` and a separate termination reason."""

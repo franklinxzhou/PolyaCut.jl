@@ -1,6 +1,13 @@
 using Test
 
-include("ohio_house.jl")
+include("summarize_factorial.jl")
+
+module TestedOhioBUDAdapter
+import ..JSON
+# The adapter uses the JSON module exposed by CycleWalk to read seed files.
+const CycleWalk = (; JSON)
+include("anneal_ohio_seed.jl")
+end
 
 @testset "Ohio v1 JSON and output interoperability" begin
     raw = JSON.parse("""
@@ -64,11 +71,78 @@ include("ohio_house.jl")
         @test metadata["provenance"]["used_enacted_assignment"] == false
         @test metadata["status"] == "balanced"
         @test metadata["validation"]["balanced"] && !metadata["validation"]["region_feasible"]
+        @test metadata["target_regional_violation"] === nothing
+        @test metadata["target_regional_violation_attained"] === false
+        @test metadata["time_to_target_regional_violation"] === nothing
         @test_throws ArgumentError write_ohio_result(folder, fixture, result, settings, seed, 1.5)
+
+        options = config_options(Dict("--target-regional-violation" => "20", "--max-seconds" => "Inf"))
+        @test options.target_regional_violation == 20
+        @test_throws ArgumentError config_options(Dict("--target-regional-violation" => "1.5"))
+        negative = config_options(Dict("--target-regional-violation" => "-1"))
+        @test_throws ArgumentError method_config(settings.method; negative...)
+        start = time_ns()
+        handoff = polyacut(Xoshiro(seed), p, method_config(settings.method; options...))
+        folder = joinpath(root, "handoff")
+        write_ohio_result(folder, fixture, handoff, settings, seed, (time_ns() - start) / 1e9; start_ns=start)
+        ids = string.(input.ids)
+        loaded = TestedOhioBUDAdapter.load_polya_seed(folder, fingerprint, ids, 2, (2, 2))
+        @test loaded.labels == handoff.assignment
+        @test_throws ArgumentError TestedOhioBUDAdapter.load_polya_seed(folder, "wrong-graph", ids, 2, (2, 2))
+        @test_throws ArgumentError TestedOhioBUDAdapter.load_polya_seed(folder, fingerprint, ["0", "1", "3"], 2, (2, 2))
+        metadata = loaded.metadata
+        @test metadata["termination"] == "target_regional_violation"
+        @test metadata["status"] == "balanced" && !metadata["region_feasible"]
+        @test metadata["target_regional_violation"] == metadata["configuration"]["target_regional_violation"] == 20
+        @test metadata["target_regional_violation_attained"] === true
+        @test metadata["target_attempt"] == metadata["first_balanced_attempt"] == metadata["balanced_candidates"] == 1
+        @test metadata["time_to_target_regional_violation"] == metadata["time_to_first_balanced"]
+        @test metadata["first_balanced_regional_violation"] == metadata["best_regional_violation"] > 0
+        @test metadata["time_to_export_balanced"] >= metadata["construction_seconds_including_graph_load"]
+        @test metadata["certified_initialization_seconds"] === nothing
+
         exhausted = polyacut(Xoshiro(seed), p, method_config(settings.method; max_tree_draws=0))
         folder = joinpath(root, "exhausted")
         write_ohio_result(folder, fixture, exhausted, settings, seed, 1.5)
         @test readdir(folder) == ["result.json"]
         @test JSON.parsefile(joinpath(folder, "result.json"))["validation"] === nothing
+    end
+end
+
+@testset "Paired Ohio factorial and summary" begin
+    @test FACTORIAL_TASKS == 32
+    for (i, seed) in enumerate(21:28), (j, cell) in enumerate((:A, :B, :C, :D))
+        spec = factorial_task(4 * (i - 1) + j)
+        @test (spec.cell, spec.seed) == (cell, seed)
+        @test spec.options.max_backtracks_per_attempt == 400
+        @test spec.options.target_regional_violation === (cell in (:B, :D) ? 20 : nothing)
+        budgets = (spec.options.max_seconds, spec.options.max_tree_draws,
+                   spec.options.max_backtracks, spec.options.max_restarts + 1)
+        @test budgets == (cell in (:A, :B) ? (120, 70_000, 8_000, 20) : (240, 210_000, 24_000, 60))
+    end
+    @test_throws ArgumentError factorial_task(33)
+    @test pair_disagreement([1, 1, 2, 2], [2, 2, 1, 1]) == 0
+    @test pair_disagreement([1, 1, 2, 2], [1, 2, 1, 2]) == 4 / 6
+
+    mktempdir() do root
+        spec = factorial_task(2)
+        p = PartitionProblem(path_graph(2), [1, 1], 2; min_pop=1, max_pop=1,
+            region_ids=[:a, :b], region_constraints=Dict(:a => RegionConstraint(max_touching=0)))
+        fixture = (; problem=p, ids=[0, 1], sha256="fixture")
+        settings = FACTORIAL_SETTINGS
+        config = method_config(settings.method; alpha=settings.alpha, spec.options...)
+        start = time_ns()
+        result = polyacut(Xoshiro(spec.seed), p, config)
+        write_ohio_result(joinpath(root, "task-2"), fixture, result, settings, spec.seed,
+                          (time_ns() - start) / 1e9; start_ns=start)
+        out = joinpath(root, "summary")
+        summarize_factorial(root, out)
+        rows = readlines(joinpath(out, "runs.tsv"))
+        @test length(rows) == 33
+        @test startswith(rows[2], "1\tA\t21\tNA\tmissing_report\t")
+        @test occursin("\tbalanced\ttarget_regional_violation\t", rows[3])
+        cells = readlines(joinpath(out, "cells.tsv"))
+        @test startswith(cells[3], "B\t8\t1\t7\t1\t1.0\t")
+        @test_throws ArgumentError summarize_factorial(root, out)
     end
 end

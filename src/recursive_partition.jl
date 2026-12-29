@@ -60,16 +60,29 @@ function record_candidate!(state, root)
         error("internal search error: strict frontier disagrees with independent validation")
     end
     push!(diagnostics.completed_candidates, CompletedCandidate(seconds, packing, crossing, touching))
-    isnothing(diagnostics.time_to_first_balanced) && (diagnostics.time_to_first_balanced = seconds)
     total = packing + crossing + touching
+    if isnothing(diagnostics.time_to_first_balanced)
+        diagnostics.time_to_first_balanced = seconds
+        diagnostics.first_balanced_regional_violation = total
+        diagnostics.first_balanced_attempt = diagnostics.attempts
+    end
     if total < state.best_violations
         state.assignment = assignment
         state.validation = report
         state.hierarchy = hierarchy
         state.best_violations = total
     end
-    report.region_feasible && (diagnostics.time_to_first_feasible = seconds)
-    return report.region_feasible
+    target = state.config.target_regional_violation
+    attained = !isnothing(target) && total <= target
+    if attained
+        diagnostics.time_to_target_regional_violation = seconds
+        diagnostics.target_attempt = diagnostics.attempts
+    end
+    if report.region_feasible
+        diagnostics.time_to_first_feasible = seconds
+        return :feasible
+    end
+    return attained ? :target_regional_violation : nothing
 end
 
 function try_cut!(state, pending, root, block, stats, a, candidate, frontier, check)
@@ -146,7 +159,8 @@ function search!(state, pending, root, frontier, check)
                 chosen = sample_cut!(state.rng, candidates, logweights, config.temperature, check)
                 isnothing(chosen) && break
                 a, cut = chosen
-                try_cut!(state, pending, root, block, stats, a, cut, frontier, check) && return true
+                termination = try_cut!(state, pending, root, block, stats, a, cut, frontier, check)
+                isnothing(termination) || return termination
                 diagnostics.failed_splits += 1
                 check()
                 diagnostics.backtracks < config.max_backtracks || throw(SearchLimit(:max_backtracks))
@@ -158,7 +172,7 @@ function search!(state, pending, root, frontier, check)
             end
         end
         note_problem!(state, block, :block_search_exhausted)
-        return false
+        return nothing
     catch error
         if error isa SearchLimit
             note_problem!(state, block, error.reason)
@@ -186,14 +200,14 @@ function run_search!(state, check)
         state.diagnostics.attempts += 1
         state.attempt_start_backtracks = state.diagnostics.backtracks
         pending = root.districts == 1 ? SearchBlock[] : [root]
-        found = try
+        termination = try
             search!(state, pending, root, frontier, check)
         catch error
             error isa SearchLimit && error.reason === :max_backtracks_per_attempt || rethrow()
             state.diagnostics.attempt_backtrack_limit_hits += 1
-            false
+            nothing
         end
-        found && return :feasible
+        isnothing(termination) || return termination
         root.districts == 1 && return :completed_single_district
     end
     return :exhausted_restarts
@@ -204,7 +218,9 @@ end
 
 Construct a complete, contiguous, population-balanced partition with bounded
 randomized search. A soft regional search keeps the lowest-violation complete
-candidate. Pass `max_seconds=Inf` and finite work limits for deterministic replay.
+candidate. Set `target_regional_violation` to stop when a complete candidate
+passes the population and connectivity audit and meets the target. Pass
+`max_seconds=Inf` and finite work limits for deterministic replay.
 """
 function polyacut(rng::AbstractRNG, problem::PartitionProblem, config::PolyaCutConfig=PolyaCutConfig())
     start = time_ns()

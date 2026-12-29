@@ -35,9 +35,10 @@ function synthetic_main(args=ARGS)
     allowed = ("--out", "--seeds", "--first-seed", "--fixture", "--max-seconds",
                "--max-backtracks", "--max-backtracks-per-attempt", "--max-cut-evaluations",
                "--max-tree-draws", "--max-tree-steps",
-               "--max-restarts", "--trees-per-block", "--cuts-per-tree", "--temperature", "--mode")
+               "--max-restarts", "--trees-per-block", "--cuts-per-tree", "--temperature", "--mode",
+               "--target-regional-violation")
     if args == ["--help"]
-        println("synthetic.jl --out FILE [--seeds N] [--first-seed N] [--fixture grid|crossings]")
+        println("synthetic.jl --out FILE [--seeds N] [--first-seed N] [--fixture grid|crossings] [--target-regional-violation N]")
         return
     end
     options = cli_args(args, allowed)

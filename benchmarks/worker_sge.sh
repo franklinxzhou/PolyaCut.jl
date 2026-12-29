@@ -24,6 +24,24 @@ case "$mode" in
         exec "${julia[@]}" benchmarks/ohio_house.jl --graph "$graph" --out "$out/task-$SGE_TASK_ID" \
             --task "$SGE_TASK_ID" --seed "$seed" --max-seconds "$seconds" "$@"
         ;;
+    factorial_setup)
+        : "${JOB_ID:?Run setup and tests through SGE}"
+        "${julia[@]}" benchmarks/setup_grid.jl --test
+        tasks=$("${julia[@]}" benchmarks/ohio_factorial.jl --matrix-size)
+        [[ $tasks == "$5" ]] || { echo "Unexpected factorial size: $tasks" >&2; exit 2; }
+        touch "$out/setup.ok"
+        ;;
+    factorial)
+        [[ -f $out/setup.ok ]] || { echo "PolyaCut setup or regression tests failed" >&2; exit 2; }
+        : "${SGE_TASK_ID:?Run benchmarks through an SGE array}"
+        exec "${julia[@]}" benchmarks/ohio_factorial.jl --graph "$5" \
+            --out "$out/task-$SGE_TASK_ID" --task "$SGE_TASK_ID"
+        ;;
+    factorial_summary)
+        [[ -f $out/setup.ok ]] || { echo "PolyaCut setup or regression tests failed" >&2; exit 2; }
+        : "${JOB_ID:?Run factorial summarization through SGE}"
+        exec "${julia[@]}" benchmarks/summarize_factorial.jl "$out" "$out/summary"
+        ;;
     repair)
         project=$5
         shift 5

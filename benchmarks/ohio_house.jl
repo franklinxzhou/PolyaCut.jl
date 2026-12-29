@@ -101,7 +101,7 @@ function validation_metadata(report)
     )
 end
 
-function write_ohio_result(out, input, result, settings, seed, construction_seconds)
+function write_ohio_result(out, input, result, settings, seed, construction_seconds; start_ns=nothing)
     path = abspath(out)
     ispath(path) && throw(ArgumentError("output path already exists: $path"))
     parent = mkpath(dirname(path))
@@ -117,10 +117,11 @@ function write_ohio_result(out, input, result, settings, seed, construction_seco
         "rng_type" => string(result.rng_type),
         "package_version" => string(pkgversion(PolyaCut)),
         "provenance" => Dict("initializer" => "PolyaCut", "used_enacted_assignment" => false),
-        "population_bounds" => [OHIO_MIN, OHIO_MAX],
+        "population_bounds" => [input.problem.min_pop, input.problem.max_pop],
         "districts" => input.problem.districts,
         "validation" => validation_metadata(result.validation),
         "construction_seconds_including_graph_load" => construction_seconds,
+        "time_to_export_balanced" => nothing,
         "bud_annealing_seconds" => nothing,
         "certified_initialization_seconds" => nothing,
     ))
@@ -134,6 +135,9 @@ function write_ohio_result(out, input, result, settings, seed, construction_seco
             end
             write_json(joinpath(stage, "assignment.json"),
                        Dict(string(id) => d for (id, d) in zip(input.ids, result.assignment)))
+            if !isnothing(start_ns)
+                metrics["time_to_export_balanced"] = (time_ns() - start_ns) / 1e9
+            end
         end
         write_json(joinpath(stage, "result.json"), metrics)
         mv(stage, path)
@@ -160,6 +164,16 @@ function benchmark_settings(options)
     return settings, base_seed
 end
 
+function run_ohio_benchmark(graph, output, settings, seed, config)
+    ispath(output) && throw(ArgumentError("output path already exists: $output"))
+    start = time_ns()
+    input = load_ohio_residual(graph; omega=settings.omega)
+    result = polyacut(Xoshiro(seed), input.problem, config)
+    write_ohio_result(output, input, result, settings, seed, (time_ns() - start) / 1e9; start_ns=start)
+    println(result.status, " (", result.termination, ") → ", abspath(output))
+    return nothing
+end
+
 function ohio_main(args=ARGS)
     if args == ["--help"]
         println("""
@@ -167,6 +181,7 @@ function ohio_main(args=ARGS)
             [--method baseline|weighted_recursive|weighted_polyacut|hierarchical_polyacut]
             [--seed N] [--alpha A] [--omega W] [--mode soft|strict] [--temperature T]
             [--max-seconds N] [--max-restarts N] [--max-backtracks N] [--max-backtracks-per-attempt N]
+            [--target-regional-violation N]
             [--max-tree-draws N] [--max-tree-steps N] [--max-cut-evaluations N] [--trees-per-block N] [--cuts-per-tree N]
         Use --task N instead of method/alpha/omega to select an SGE matrix task.
         Use --matrix-size alone to print the number of configurations per seed.
@@ -179,17 +194,11 @@ function ohio_main(args=ARGS)
     options = cli_args(args, ("--graph", "--out", "--method", "--task", "--seed", "--alpha",
         "--omega", "--mode", "--temperature", "--max-seconds", "--max-restarts", "--max-backtracks",
         "--max-backtracks-per-attempt", "--max-tree-draws", "--max-tree-steps", "--max-cut-evaluations",
-        "--trees-per-block", "--cuts-per-tree"))
+        "--trees-per-block", "--cuts-per-tree", "--target-regional-violation"))
     settings, seed = benchmark_settings(options)
-    output = required_arg(options, "--out")
-    ispath(output) && throw(ArgumentError("output path already exists: $output"))
     config = method_config(settings.method; alpha=settings.alpha, config_options(options)...)
-    start = time_ns()
-    input = load_ohio_residual(required_arg(options, "--graph"); omega=settings.omega)
-    result = polyacut(Xoshiro(seed), input.problem, config)
-    write_ohio_result(output, input, result, settings, seed, (time_ns() - start) / 1e9)
-    println(result.status, " (", result.termination, ") → ", abspath(output))
-    return nothing
+    return run_ohio_benchmark(required_arg(options, "--graph"), required_arg(options, "--out"),
+                              settings, seed, config)
 end
 
 if abspath(PROGRAM_FILE) == abspath(@__FILE__)
